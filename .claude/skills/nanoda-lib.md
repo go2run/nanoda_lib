@@ -411,3 +411,202 @@ Tests are NDJSON files (from lean4export). Each test YAML specifies:
 - **Reducibility hint**: Controls definition unfolding order (Abbrev > Regular(height) > Opaque)
 - **K-like reduction**: Iota reduction for subsingleton eliminators without exposing the constructor
 - **IMax**: Universe level `max(l,r)` that collapses to 0 when `r=0` (key for Prop)
+
+---
+
+## 11. NDJSON Export Format — Complete Schema
+
+Each line is a self-contained JSON object. **Every line (except `meta`) carries an index field** (`"in"`, `"il"`, or `"ie"`) that is the auto-incremented 0-based index for that entity type. These indices are used as back-references in subsequent lines.
+
+### Index namespaces
+- `"in": N` — Name index N (names are referenced by number)
+- `"il": N` — Level index N
+- `"ie": N` — Expr index N
+
+**Note**: Index 0 in each namespace is always pre-defined:
+- Name 0 = `Anon` (anonymous/root name)
+- Level 0 = `Zero`
+- Expr 0 = `Sort(0)` = `Prop`  ← **implicit, not in the file**
+
+Actually for Exprs, index 0 is the first explicit expression in the file.
+
+### Line types
+
+#### Metadata (first line only)
+```json
+{"meta": {"exporter": {"name": "lean4export", "version": "3.1.0"},
+          "format":   {"version": "3.1.0"},
+          "lean":     {"githash": "abc123", "version": "4.29.0-rc2"}}}
+```
+
+#### Names
+```json
+{"in": 1, "str": {"pre": 0, "str": "Nat"}}      // Name 1 = Anon.Nat
+{"in": 2, "num": {"pre": 1, "i": 0}}            // Name 2 = Nat.0
+```
+- `"str"` → `Name::Str(pre, str)`: hierarchical string component
+- `"num"` → `Name::Num(pre, i)`: hierarchical number component
+
+#### Levels
+```json
+{"il": 1, "succ": 0}          // Level 1 = Succ(Level 0) = 1
+{"il": 2, "max":  [1, 0]}     // Level 2 = Max(1, 0)
+{"il": 3, "imax": [1, 2]}     // Level 3 = IMax(1, 2)
+{"il": 4, "param": 6}         // Level 4 = Param(Name 6)
+```
+
+#### Expressions
+```json
+{"ie": 0, "sort": 1}                                         // Sort(Level 1)
+{"ie": 1, "bvar": 0}                                         // Var(de Bruijn 0)
+{"ie": 2, "const": {"name": 1, "us": [0, 1]}}               // Const(Name 1, levels [0,1])
+{"ie": 3, "app":  {"fn": 2, "arg": 1}}                       // App(Expr 2, Expr 1)
+{"ie": 4, "forallE": {"name": 5, "type": 0, "body": 1, "binderInfo": "default"}}  // Pi
+{"ie": 5, "lam":    {"name": 5, "type": 0, "body": 1, "binderInfo": "default"}}   // Lambda
+{"ie": 6, "letE":   {"name": 5, "type": 0, "value": 1, "body": 2, "nondep": false}}
+{"ie": 7, "proj":   {"typeName": 1, "idx": 0, "struct": 3}}  // Proj
+{"ie": 8, "natVal": "42"}                                    // NatLit (string-encoded!)
+{"ie": 9, "strVal": "hello"}                                 // StringLit
+```
+
+**`binderInfo` values**: `"default"` | `"implicit"` | `"strictImplicit"` | `"instImplicit"`
+
+#### Declarations (no index field — these are the final declarations)
+```json
+// Axiom
+{"axiom": {"name": 1, "levelParams": [], "type": 0, "isUnsafe": false}}
+
+// Theorem
+{"thm": {"name": 1, "levelParams": [2], "type": 4, "value": 7}}
+
+// Definition
+{"def": {"name": 1, "levelParams": [], "type": 2, "value": 3,
+         "hints": "abbrev",              // or {"regular": 5} or "opaque"
+         "safety": "safe",              // or "unsafe" or "partial"
+         "all": [1]}}                   // mutual group names
+
+// Opaque
+{"opaque": {"name": 1, "levelParams": [], "type": 0, "value": 1, "isUnsafe": false}}
+
+// Quotient primitive
+{"quot": {"name": 1, "levelParams": [2], "type": 4, "kind": "type"}}
+// quot kind values: "type" | "ctor" | "lift" | "ind"
+
+// Inductive (one object per mutual block — contains all types + ctors + recs)
+{"inductive": {
+  "types": [{
+    "name": 1, "levelParams": [2], "type": 0,
+    "all": [1],           // all inductive names in mutual block
+    "ctors": [3, 4],      // constructor name indices
+    "isRec": true, "isReflexive": false,
+    "numParams": 1, "numIndices": 0, "numNested": 0,
+    "isUnsafe": false
+  }],
+  "ctors": [{
+    "name": 3, "levelParams": [2], "type": 5,
+    "isUnsafe": false,
+    "numParams": 1,        // parameters (shared with inductive)
+    "numFields": 2,        // actual constructor fields
+    "induct": 1            // name index of the parent inductive
+  }],
+  "recs": [{
+    "name": 6, "levelParams": [2, 7], "type": 8,
+    "isUnsafe": false, "k": false,
+    "numParams": 1, "numIndices": 0, "numMotives": 1, "numMinors": 2,
+    "all": [1],
+    "rules": [{"ctor": 3, "nfields": 2, "rhs": 9}]
+  }]
+}}
+```
+
+### Minimal valid export (copy-paste template)
+```ndjson
+{"meta":{"exporter":{"name":"lean4export","version":"3.1.0"},"format":{"version":"3.1.0"},"lean":{"githash":"abc","version":"4.29.0-rc2"}}}
+{"in":1,"str":{"pre":0,"str":"myDef"}}
+{"in":2,"str":{"pre":0,"str":"x"}}
+{"ie":0,"sort":0}
+{"bvar":0,"ie":1}
+{"forallE":{"binderInfo":"default","body":0,"name":2,"type":0},"ie":2}
+{"lam":{"binderInfo":"default","body":1,"name":2,"type":0},"ie":3}
+{"def":{"all":[1],"hints":{"regular":0},"levelParams":[],"name":1,"safety":"safe","type":2,"value":3}}
+```
+This defines `myDef : Prop → Prop := fun x => x`.
+
+---
+
+## 12. Real `def_eq` Control Flow (from `tc.rs:928`)
+
+The actual execution order in nanoda (not the textbook description):
+
+```
+def_eq(x, y):
+  1. def_eq_quick_check(x, y)          ← pointer equality, sort equality, nat lit equality
+     → if Some(result), return early
+
+  2. whnf_no_unfolding_cheap_proj(x)   ← beta/zeta/proj reduction, NO delta
+     whnf_no_unfolding_cheap_proj(y)   ← produces x_n, y_n
+
+  3. bool true fast-path:              ← if y_n = Bool.true and x_n also reduces to Bool.true → true
+
+  4. def_eq_quick_check(x_n, y_n)      ← repeat quick check on reduced forms
+
+  5. proof_irrel_eq(x_n, y_n)          ← if both infer as Sort(0), check types are def_eq
+
+  6. lazy_delta_step(x_n, y_n):
+     → FoundEqResult(b): return b      ← delta unfolded and found answer (or congruence hit/miss)
+     → Exhausted(x_n, y_n):            ← delta couldn't make progress
+         a. def_eq_const(x_n, y_n)     ← same name + antisymm level equality
+         b. def_eq_local(x_n, y_n)     ← same fvar id + type def_eq
+         c. def_eq_proj(x_n, y_n)      ← same idx + structure def_eq
+         d. whnf_no_unfolding(x_n)     ← try more reduction (iota, eta, etc.) without delta
+            whnf_no_unfolding(y_n)
+            → if changed, recurse def_eq
+         e. def_eq_app               ← unfold apps, check f1==f2 and all args
+         f. try_eta_expansion         ← λ x. f x  ==  f
+         g. try_eta_struct            ← struct vs constructor application
+         h. try_string_lit_expansion  ← StringLit "ok" == String.mk (List.cons ...)
+         i. def_eq_unit               ← unit-like equality (single ctor, no fields)
+
+  7. If result = true: cache in tc_cache.eq_cache (union-find)
+```
+
+**Key insight**: `lazy_delta_step` uses reducibility hints to decide **which side to unfold first**:
+- `Abbrev` > `Regular(higher height)` > `Regular(lower height)` > `Opaque`
+- If both sides are the same definition → congruence check (args pairwise def_eq)
+- Congruence failures are **cached** — this is a critical performance optimization
+
+---
+
+## 13. Practical Debugging Guide
+
+### Reading panic messages
+```
+panicked at src/tc.rs:926:71: assertion failed: self.def_eq(u, v)
+```
+This is `assert_def_eq` — the declaration's value doesn't type-check against its stated type.
+
+Stack frames tell you which declaration kind failed:
+- `check_declar_info` in stack → type of declaration is not a Sort
+- `check_declar` (definition/theorem) → value doesn't match type
+- `assert_nonnested_recursors_def_eq` → recursor rules don't match constructed rules
+- `check_inductive` → inductive structure is malformed
+
+### Diagnosing "which declaration failed"
+Add `RUST_BACKTRACE=full` for more detail, or add `"print_success_message": true` and watch progress. The panic message doesn't name the failing declaration — to find it, binary-search the export file (truncate it progressively until you find the last accepted declaration).
+
+### Common mistakes when writing NDJSON by hand
+| Mistake | Symptom |
+|---|---|
+| Using `"ax"` instead of `"axiom"` | Parse error: "no variant of enum ExportJsonVal found" |
+| Forgetting `"in":N` / `"ie":N` index fields | Parse error or wrong back-references |
+| `bvar` de Bruijn index wrong (off by 1) | `assert_def_eq` panic during type check |
+| `"natVal"` must be a **string**, not a number | Parse error |
+| Declaration missing from `"all"` list | May panic during inductive checking |
+| `"hints"` wrong format | Use `"abbrev"`, `"opaque"`, or `{"regular": N}` |
+
+### Testing a hypothesis without lean4export
+Write a minimal NDJSON by hand:
+1. Start from the template in §11
+2. Build up declarations step by step
+3. Run: `cat export.ndjson | ./target/release/nanoda_bin config.json`
+4. If it panics, the last declaration added is the culprit
